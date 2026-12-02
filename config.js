@@ -40,7 +40,7 @@ const CONFIG = {
             icon: "🎮",
             title: "Delta-VN-By-Bô-Ry",
             description: "Hack Tất Cả Game Trên Mọi Nền Tảng Roblox",
-            url: "https://gofile.io/d/yE555YfW"
+            url: "https://gofile.io/d/LE0gW3I7"
         },
         {
             icon: "🎮",
