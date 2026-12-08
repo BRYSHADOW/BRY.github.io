@@ -40,7 +40,7 @@ const CONFIG = {
             icon: "🎮",
             title: "Delta-VN-By-Bô-Ry",
             description: "Hack Tất Cả Game Trên Mọi Nền Tảng Roblox",
-            url: "https://gofile.io/d/LE0gW3I7"
+            url: "https://dl.bandishare.com/Delta-VNG_2.748.1526_BANDISHARE.apk"
         },
         {
             icon: "🎮",
