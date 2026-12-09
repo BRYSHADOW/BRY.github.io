@@ -50,7 +50,13 @@ const CONFIG = {
         },
         {
             icon: "🥀",
-            title: "Bypass-Key-Delta",
+            title: "Bypass-Key-Delta(New)",
+            description: "",
+            url: "https://deltakey-q4m8.web.zaka.live/"
+        },                                   
+        {
+            icon: "🥀",
+            title: "Bypass-Key-Delta Bacon",
             description: "",
             url: "https://baconbypass.xyz/"
         }
