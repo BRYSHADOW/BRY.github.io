@@ -3,7 +3,9 @@
  *  Admin trả lời -> khách thấy ngay trong khung chat
  *    - rep thẳng trong app ntfy (topic AlexRyVipPro) -> web cũng hiện
  *    - hoặc rep trong admin.html (topic AlexRyVipPro_r_<mã>)
- *    - muốn chỉ 1 khách thấy: gõ "<mã>: nội dung"
+ *    - muốn chỉ 1 khách thấy: gõ "<mã>: nội dung" hoặc "<tên khách> nội dung"
+ *      ví dụ khách tên Chory:  "Chory hello admin đây"  / gõ tắt "Cy hello admin đây"
+ *      (gõ tắt = chữ đầu + chữ cuối của tên, hoặc vài chữ đầu: "Cho")
  *  Khách đóng khung chat -> admin nhận tin "CLOSE <mã>"
  *  Gắn vào web: <script src="support-chat.js"></script> ngay trước </body>
  */
@@ -253,6 +255,81 @@
   /* --- Admin trả lời trực tiếp trong app ntfy (topic hộp thư chung) -> hiện luôn trong khung chat --- */
   var PAGE_TS = Math.floor(Date.now() / 1000);
 
+  /* ---------- Nhận diện người nhận: theo MÃ hoặc theo TÊN ---------- */
+  function norm(s) {
+    return String(s == null ? '' : s).toLowerCase()
+      .replace(/đ/g, 'd')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]/g, '');
+  }
+
+  var KNOWN = {};   // mã khách khác -> tên (lấy từ tiêu đề "CHAT <mã> • <tên>")
+
+  function nameKeys(name) {
+    var keys = {}, n = norm(name);
+    var parts = String(name == null ? '' : name).trim().split(/\s+/).map(norm).filter(Boolean);
+    if (!n) return keys;
+    keys[n] = 1;                                                   // "chory"
+    if (parts.length > 1) { keys[parts[0]] = 1; keys[parts[parts.length - 1]] = 1; }
+    if (n.length >= 2) keys[n.charAt(0) + n.charAt(n.length - 1)] = 1;   // Chory -> "cy"
+    return keys;
+  }
+
+  // token có phải là tên mình không (đủ tên / gõ tắt chữ đầu+cuối / gõ thiếu vài chữ đầu)
+  function looksLikeMe(token, myName) {
+    var t = norm(token), n = norm(myName);
+    if (!t || !n) return false;
+    if (nameKeys(myName)[t]) return true;
+    if (t.length >= 2 && t.length < n.length && n.indexOf(t) === 0) return true;   // "Cho" -> chory
+    return false;
+  }
+
+  function looksLikeOther(token) {
+    for (var c in KNOWN) {
+      if (!KNOWN.hasOwnProperty(c)) continue;
+      if (c !== CODE && looksLikeMe(token, KNOWN[c])) return true;
+    }
+    return false;
+  }
+
+  // trả về {text: "nội dung"} nếu tin này dành cho mình, null nếu không
+  function route(text) {
+    var raw = String(text || '').trim();
+    if (!raw) return null;
+
+    // 1) dạng mã: "[abc123] nd" | "abc123: nd" | "abc123 - nd"
+    var mc = raw.match(/^\s*(?:\[([A-Za-z0-9]{6})\]|([A-Za-z0-9]{6})\s*[:：\-])\s*([\s\S]+)$/);
+    if (mc) {
+      var target = String(mc[1] || mc[2] || '').toLowerCase();
+      return target === CODE ? { text: mc[3].trim() } : null;
+    }
+
+    // 2) dạng tên: "Chory nd" | "Chory: nd" | "@Chory nd" | "Cy nd"
+    var mn = raw.match(/^\s*@?([^\s:：,\-]+)\s*([:：,\-])?\s+([\s\S]*\S)\s*$/);
+    if (mn) {
+      var token = mn[1], sep = mn[2], rest = mn[3].trim();
+      if (separatorIsBroadcast(token, sep)) return { text: rest };
+      if (looksLikeMe(token, NAME)) return { text: rest };
+      if (sep) return null;                 // "Tên: nd" -> rõ ràng gửi cho người khác
+      if (looksLikeOther(token)) return null;
+    }
+
+    return { text: raw };                   // không ghi tên ai -> thông báo chung
+  }
+
+  function separatorIsBroadcast(token, sep) {
+    if (!sep) return false;
+    var t = norm(token);
+    return t === 'all' || t === 'tatca' || t === 'moinguoi';
+  }
+
+  function rememberGuest(d) {
+    var m = /^CHAT\s+([A-Za-z0-9]{6})\s*[•·]\s*([\s\S]+)$/.exec(String(d.title || '').trim());
+    if (!m) return;
+    var c = m[1].toLowerCase(), nm = m[2].trim();
+    if (c !== CODE && nm) KNOWN[c] = nm;
+  }
+
   function onInboxMessage(d) {
     if (!d || d.event !== 'message') return;
     var title = String(d.title || '');
@@ -262,17 +339,12 @@
     var text = String(d.message || '').trim();
     if (!text) return;
 
-    // Gõ "<mã>: nội dung" hoặc "[mã] nội dung" -> chỉ gửi cho đúng khách đó
-    var m = text.match(/^\s*(?:\[([A-Za-z0-9]{6})\]|([A-Za-z0-9]{6})\s*[:\-])\s*([\s\S]+)$/);
-    if (m) {
-      var target = String(m[1] || m[2] || '').toLowerCase();
-      if (target !== CODE) return;
-      text = m[3];
-    } else {
-      var t = title.trim().toLowerCase();
-      if (/^[a-z0-9]{6}$/.test(t) && t !== CODE) return;   // tiêu đề là mã khách khác
-    }
-    addMsg('in', text, hhmm(d.time), d.id);
+    var t = title.trim().toLowerCase();
+    if (/^[a-z0-9]{6}$/.test(t) && t !== CODE) return;   // tiêu đề là mã khách khác
+
+    var r = route(text);
+    if (!r) return;
+    addMsg('in', r.text, hhmm(d.time), d.id);
   }
 
   (function listenInbox() {
@@ -281,6 +353,7 @@
     ies.addEventListener('message', function (ev) {
       var d;
       try { d = JSON.parse(ev.data); } catch (e) { return; }
+      rememberGuest(d);
       onInboxMessage(d);
     });
   })();
@@ -318,7 +391,11 @@
 
   window.BryChat = {
     code: CODE,
+    name: NAME,
     topic: REPLY_TOPIC,
-    open: function () { if (!panel.classList.contains('open')) fab.click(); }
+    open: function () { if (!panel.classList.contains('open')) fab.click(); },
+    _route: route,
+    _known: KNOWN,
+    _remember: rememberGuest
   };
 })();
