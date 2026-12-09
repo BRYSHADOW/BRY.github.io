@@ -1,0 +1,281 @@
+/*! HACKBORY support chat — cầu nối ntfy.sh
+ *  Khách nhắn -> admin nhận qua app ntfy (topic AlexRyVipPro)
+ *  Admin trả lời -> khách thấy ngay trong khung chat (mỗi khách 1 topic riêng)
+ *  Khách đóng khung chat -> admin nhận tin "CLOSE <mã>"
+ *  Gắn vào web: <script src="support-chat.js"></script> ngay trước </body>
+ */
+(function () {
+  'use strict';
+
+  var CFG = {
+    server: 'https://ntfy.sh',
+    inbox: 'AlexRyVipPro',
+    replyPrefix: 'AlexRyVipPro_r_',
+    broadcast: 'AlexRyVipPro_bc',
+    heading: 'HỖ TRỢ TRỰC TUYẾN',
+    sub: 'Nhắn admin, trả lời ngay tại đây',
+    waitNote: 'Admin sẽ trả lời ngay trong khung này. Đừng gửi mật khẩu / cookie.'
+  };
+
+  if (window.__bryChatLoaded) return;
+  window.__bryChatLoaded = true;
+
+  var LS = {
+    get: function (k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  };
+
+  function makeCode() {
+    var c = '', abc = 'abcdefghjkmnpqrstuvwxyz23456789';
+    for (var i = 0; i < 6; i++) c += abc.charAt(Math.floor(Math.random() * abc.length));
+    return c;
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function hhmm(ts) {
+    var d = new Date((ts || Math.floor(Date.now() / 1000)) * 1000);
+    return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+  }
+
+  var CODE = LS.get('brychat_code');
+  if (!/^[a-z0-9]{6}$/.test(CODE)) { CODE = makeCode(); LS.set('brychat_code', CODE); }
+  var REPLY_TOPIC = CFG.replyPrefix + CODE;
+  var NAME = LS.get('brychat_name') || '';
+
+  function publish(topic, title, message, tags, priority) {
+    var obj = { topic: topic, title: title, message: message, tags: tags || [] };
+    if (priority) obj.priority = priority;
+    return fetch(CFG.server + '/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(obj)
+    }).then(function (r) {
+      if (r.status === 429) throw new Error('Bạn gửi hơi nhanh, đợi vài giây rồi gửi lại nhé.');
+      if (!r.ok) throw new Error('Không gửi được (' + r.status + '). Thử lại giúp mình.');
+      return r.json();
+    });
+  }
+
+  var css = '' +
+  '.brychat-fab{position:fixed;right:16px;bottom:18px;z-index:99997;width:58px;height:58px;border-radius:50%;border:1px solid #00ffcc55;' +
+  'background:linear-gradient(145deg,#0b1220,#101a2b);color:#00ffcc;font-size:24px;cursor:pointer;display:flex;align-items:center;justify-content:center;' +
+  'box-shadow:0 10px 30px #0008,0 0 18px #00ffcc33;transition:transform .18s,box-shadow .18s;-webkit-tap-highlight-color:transparent}' +
+  '.brychat-fab:active{transform:scale(.94)}' +
+  '.brychat-fab .brychat-badge{position:absolute;top:-4px;right:-4px;min-width:20px;height:20px;border-radius:10px;background:#ff3b64;color:#fff;' +
+  'font:600 12px/20px system-ui,sans-serif;text-align:center;padding:0 5px;display:none;box-shadow:0 0 12px #ff3b6499}' +
+  '.brychat-fab .brychat-badge.on{display:block}' +
+  '.brychat-panel{position:fixed;right:16px;bottom:88px;z-index:99998;width:min(360px,calc(100vw - 32px));height:min(520px,calc(100vh - 130px));' +
+  'background:#0a0f18f2;backdrop-filter:blur(14px);border:1px solid #00ffcc33;border-radius:16px;display:none;flex-direction:column;overflow:hidden;' +
+  'box-shadow:0 24px 60px #000a,0 0 24px #00ffcc22;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#e8f4f2}' +
+  '.brychat-panel.open{display:flex;animation:brychatIn .18s ease-out}' +
+  '@keyframes brychatIn{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}' +
+  '.brychat-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid #ffffff12;background:#0d1626}' +
+  '.brychat-head b{font-size:13px;letter-spacing:.6px;color:#00ffcc}' +
+  '.brychat-head small{display:block;font-size:11px;color:#8fa6b2;font-weight:400;letter-spacing:0}' +
+  '.brychat-dot{width:8px;height:8px;border-radius:50%;background:#00ffcc;box-shadow:0 0 10px #00ffcc;flex:0 0 auto}' +
+  '.brychat-x{margin-left:auto;background:none;border:0;color:#8fa6b2;font-size:20px;cursor:pointer;line-height:1;padding:2px 4px}' +
+  '.brychat-body{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px;scrollbar-width:thin}' +
+  '.brychat-msg{max-width:82%;padding:8px 11px;border-radius:12px;font-size:13.5px;line-height:1.45;word-break:break-word;white-space:pre-wrap}' +
+  '.brychat-in{align-self:flex-start;background:#16202e;border:1px solid #ffffff10;border-bottom-left-radius:4px}' +
+  '.brychat-out{align-self:flex-end;background:linear-gradient(135deg,#0f6b5c,#0a8f74);color:#eafffb;border-bottom-right-radius:4px}' +
+  '.brychat-ts{display:block;font-size:10px;opacity:.55;margin-top:3px;text-align:right}' +
+  '.brychat-note{font-size:11px;color:#7d93a0;text-align:center;line-height:1.4;padding:4px 8px}' +
+  '.brychat-form{display:flex;gap:8px;padding:10px;border-top:1px solid #ffffff12;background:#0d1626}' +
+  '.brychat-form input[type=text]{flex:1;min-width:0;background:#111c2b;border:1px solid #ffffff14;border-radius:10px;color:#e8f4f2;' +
+  'padding:10px 12px;font-size:13.5px;outline:none}' +
+  '.brychat-form input[type=text]:focus{border-color:#00ffcc66;box-shadow:0 0 0 2px #00ffcc1a}' +
+  '.brychat-send{background:#00ffcc;border:0;color:#05221d;font-weight:700;border-radius:10px;padding:0 14px;cursor:pointer;font-size:13px}' +
+  '.brychat-send:disabled{opacity:.5;cursor:default}' +
+  '.brychat-intro{padding:6px 4px;display:flex;flex-direction:column;gap:9px}' +
+  '.brychat-intro p{margin:0;font-size:13px;color:#a9bcc6;line-height:1.5}' +
+  '.brychat-intro input{background:#111c2b;border:1px solid #ffffff14;border-radius:10px;color:#e8f4f2;padding:10px 12px;font-size:13.5px;outline:none}' +
+  '.brychat-intro button{background:#00ffcc;border:0;color:#05221d;font-weight:700;border-radius:10px;padding:10px;cursor:pointer;font-size:13px}' +
+  '.brychat-err{color:#ff8fa3;font-size:12px;text-align:center;padding:2px}' +
+  '.brychat-banner{position:fixed;left:50%;transform:translateX(-50%);top:12px;z-index:99999;max-width:min(560px,calc(100vw - 24px));' +
+  'background:#0d1626f2;border:1px solid #00ffcc55;border-radius:12px;padding:10px 34px 10px 14px;color:#dff8f3;font:13px/1.5 system-ui,sans-serif;' +
+  'box-shadow:0 12px 34px #000a}' +
+  '.brychat-banner b{color:#00ffcc;display:block;font-size:12px;letter-spacing:.6px;margin-bottom:2px}' +
+  '.brychat-banner span.brychat-bx{position:absolute;right:8px;top:6px;cursor:pointer;color:#8fa6b2;font-size:17px;line-height:1}' +
+  '@media(max-width:420px){.brychat-panel{right:8px;left:8px;width:auto;bottom:84px;height:min(74vh,540px)}.brychat-fab{right:12px;bottom:14px}}';
+
+  var style = document.createElement('style');
+  style.textContent = css;
+  document.head.appendChild(style);
+
+  var wrap = document.createElement('div');
+  wrap.innerHTML =
+    '<button class="brychat-fab" id="brychat-fab" aria-label="Hỗ trợ">💬<span class="brychat-badge" id="brychat-badge">0</span></button>' +
+    '<section class="brychat-panel" id="brychat-panel">' +
+      '<div class="brychat-head"><span class="brychat-dot"></span>' +
+        '<div><b>' + CFG.heading + '</b><small>' + CFG.sub + '</small></div>' +
+        '<button class="brychat-x" id="brychat-x" aria-label="Đóng">✕</button>' +
+      '</div>' +
+      '<div class="brychat-body" id="brychat-body"></div>' +
+      '<form class="brychat-form" id="brychat-form">' +
+        '<input type="text" id="brychat-text" maxlength="1500" autocomplete="off" placeholder="Nhập tin nhắn...">' +
+        '<button class="brychat-send" id="brychat-send" type="submit">Gửi</button>' +
+      '</form>' +
+    '</section>';
+  document.body.appendChild(wrap);
+
+  var fab = document.getElementById('brychat-fab');
+  var panel = document.getElementById('brychat-panel');
+  var bodyEl = document.getElementById('brychat-body');
+  var form = document.getElementById('brychat-form');
+  var input = document.getElementById('brychat-text');
+  var sendBtn = document.getElementById('brychat-send');
+  var badge = document.getElementById('brychat-badge');
+
+  var log = [];
+  try { log = JSON.parse(LS.get('brychat_log_' + CODE) || '[]') || []; } catch (e) { log = []; }
+  var unread = 0, sentCount = 0, closeNotified = false, lastSend = 0, seen = {};
+  var es = null;
+
+  function saveLog() {
+    if (log.length > 80) log = log.slice(-80);
+    LS.set('brychat_log_' + CODE, JSON.stringify(log));
+  }
+
+  function render(extra) {
+    var html = '';
+    if (!NAME) {
+      html += '<div class="brychat-intro">' +
+        '<p>Chào bạn 👋 Cho mình biết tên (hoặc biệt danh) để admin tiện trả lời:</p>' +
+        '<input type="text" id="brychat-name" maxlength="24" placeholder="Tên của bạn">' +
+        '<button type="button" id="brychat-start">Bắt đầu chat</button></div>';
+    }
+    for (var i = 0; i < log.length; i++) {
+      var m = log[i];
+      html += '<div class="brychat-msg ' + (m.dir === 'in' ? 'brychat-in' : 'brychat-out') + '">' +
+        esc(m.text) + '<span class="brychat-ts">' + esc(m.time || '') + '</span></div>';
+    }
+    if (NAME && !log.length) html += '<div class="brychat-note">Gõ tin nhắn bên dưới, admin nhận được ngay trên điện thoại.</div>';
+    if (NAME) html += '<div class="brychat-note">' + esc(CFG.waitNote) + '</div>';
+    if (extra) html += '<div class="brychat-err">' + esc(extra) + '</div>';
+    bodyEl.innerHTML = html;
+    bodyEl.scrollTop = bodyEl.scrollHeight;
+
+    var startBtn = document.getElementById('brychat-start');
+    if (startBtn) {
+      startBtn.onclick = function () {
+        NAME = (document.getElementById('brychat-name').value || '').trim() || 'Khách';
+        LS.set('brychat_name', NAME);
+        render();
+        try { input.focus(); } catch (e) {}
+      };
+    }
+  }
+
+  function addMsg(dir, text, time, id) {
+    if (id) { if (seen[id]) return; seen[id] = 1; }
+    log.push({ dir: dir, text: text, time: time || hhmm(), ts: Date.now() });
+    saveLog();
+    render();
+    if (dir === 'in' && !panel.classList.contains('open')) {
+      unread++;
+      badge.textContent = unread > 9 ? '9+' : unread;
+      badge.classList.add('on');
+      beep();
+    }
+    bodyEl.scrollTop = bodyEl.scrollHeight;
+  }
+
+  function notifyClose() {
+    if (!sentCount || closeNotified) return;
+    closeNotified = true;
+    publish(CFG.inbox, 'CLOSE ' + CODE,
+      'Khách đã ĐÓNG khung hỗ trợ.\nTên: ' + (NAME || 'Khách') + '\nSố tin đã gửi: ' + sentCount +
+      '\nTrả lời: ' + REPLY_TOPIC, ['door']).catch(function () {});
+  }
+
+  fab.onclick = function () {
+    var open = panel.classList.toggle('open');
+    if (open) {
+      unread = 0; badge.classList.remove('on');
+      render();
+      bodyEl.scrollTop = bodyEl.scrollHeight;
+      if (NAME && window.innerWidth > 420) setTimeout(function () { try { input.focus(); } catch (e) {} }, 60);
+    } else {
+      notifyClose();
+    }
+  };
+  document.getElementById('brychat-x').onclick = function () {
+    panel.classList.remove('open');
+    notifyClose();
+  };
+  window.addEventListener('pagehide', function () {
+    if (panel.classList.contains('open')) notifyClose();
+  });
+
+  form.onsubmit = function (e) {
+    e.preventDefault();
+    if (!NAME) { render('Nhập tên trước đã nhé.'); return; }
+    var text = (input.value || '').trim();
+    if (!text) return;
+    if (Date.now() - lastSend < 1500) { render('Gửi chậm chút thôi bạn ơi.'); return; }
+    lastSend = Date.now();
+    sendBtn.disabled = true;
+    publish(CFG.inbox, 'CHAT ' + CODE + ' • ' + NAME, text, ['speech_balloon'], 3)
+      .then(function () {
+        closeNotified = false;
+        sentCount++;
+        input.value = '';
+        addMsg('out', text);
+      })
+      .catch(function (err) { render(err.message || 'Lỗi gửi tin.'); })
+      .then(function () { sendBtn.disabled = false; });
+  };
+
+  function listen() {
+    try { es = new EventSource(CFG.server + '/' + REPLY_TOPIC + '/sse?since=12h'); } catch (e) { return; }
+    es.addEventListener('message', function (ev) {
+      var d;
+      try { d = JSON.parse(ev.data); } catch (e) { return; }
+      if (!d || d.event !== 'message' || !d.message) return;
+      addMsg('in', d.message, hhmm(d.time), d.id);
+    });
+  }
+  listen();
+
+  var actx = null;
+  function beep() {
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = 'sine'; o.frequency.value = 880; g.gain.value = 0.06;
+      o.connect(g); g.connect(actx.destination);
+      o.start(); o.stop(actx.currentTime + 0.14);
+    } catch (e) {}
+  }
+
+  (function broadcast() {
+    var bcEs;
+    try { bcEs = new EventSource(CFG.server + '/' + CFG.broadcast + '/sse'); } catch (e) { return; }
+    bcEs.addEventListener('message', function (ev) {
+      var d;
+      try { d = JSON.parse(ev.data); } catch (e) { return; }
+      if (!d || d.event !== 'message' || !d.message) return;
+      var b = document.createElement('div');
+      b.className = 'brychat-banner';
+      b.innerHTML = '<b>' + esc(d.title || 'THÔNG BÁO') + '</b>' + esc(d.message) + '<span class="brychat-bx">✕</span>';
+      b.querySelector('.brychat-bx').onclick = function () { b.remove(); };
+      document.body.appendChild(b);
+      setTimeout(function () { if (b.parentNode) b.remove(); }, 60000);
+    });
+  })();
+
+  function boot() { render(); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  window.BryChat = {
+    code: CODE,
+    topic: REPLY_TOPIC,
+    open: function () { if (!panel.classList.contains('open')) fab.click(); }
+  };
+})();
