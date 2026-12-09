@@ -1,6 +1,9 @@
 /*! HACKBORY support chat — cầu nối ntfy.sh
  *  Khách nhắn -> admin nhận qua app ntfy (topic AlexRyVipPro)
- *  Admin trả lời -> khách thấy ngay trong khung chat (mỗi khách 1 topic riêng)
+ *  Admin trả lời -> khách thấy ngay trong khung chat
+ *    - rep thẳng trong app ntfy (topic AlexRyVipPro) -> web cũng hiện
+ *    - hoặc rep trong admin.html (topic AlexRyVipPro_r_<mã>)
+ *    - muốn chỉ 1 khách thấy: gõ "<mã>: nội dung"
  *  Khách đóng khung chat -> admin nhận tin "CLOSE <mã>"
  *  Gắn vào web: <script src="support-chat.js"></script> ngay trước </body>
  */
@@ -47,6 +50,8 @@
   var REPLY_TOPIC = CFG.replyPrefix + CODE;
   var NAME = LS.get('brychat_name') || '';
 
+  var ownIds = {};   // id các tin do chính khung này gửi -> không hiển thị lại
+
   function publish(topic, title, message, tags, priority) {
     var obj = { topic: topic, title: title, message: message, tags: tags || [] };
     if (priority) obj.priority = priority;
@@ -58,6 +63,9 @@
       if (r.status === 429) throw new Error('Bạn gửi hơi nhanh, đợi vài giây rồi gửi lại nhé.');
       if (!r.ok) throw new Error('Không gửi được (' + r.status + '). Thử lại giúp mình.');
       return r.json();
+    }).then(function (d) {
+      if (d && d.id) ownIds[d.id] = 1;
+      return d;
     });
   }
 
@@ -241,6 +249,41 @@
     });
   }
   listen();
+
+  /* --- Admin trả lời trực tiếp trong app ntfy (topic hộp thư chung) -> hiện luôn trong khung chat --- */
+  var PAGE_TS = Math.floor(Date.now() / 1000);
+
+  function onInboxMessage(d) {
+    if (!d || d.event !== 'message') return;
+    var title = String(d.title || '');
+    if (/^\s*(CHAT|CLOSE)\b/i.test(title)) return;   // tin của khách khác / báo đóng khung
+    if (ownIds[d.id]) return;                         // chính khung này vừa gửi
+    if ((d.time || 0) < PAGE_TS - 120) return;        // bỏ tin cũ trước khi mở trang
+    var text = String(d.message || '').trim();
+    if (!text) return;
+
+    // Gõ "<mã>: nội dung" hoặc "[mã] nội dung" -> chỉ gửi cho đúng khách đó
+    var m = text.match(/^\s*(?:\[([A-Za-z0-9]{6})\]|([A-Za-z0-9]{6})\s*[:\-])\s*([\s\S]+)$/);
+    if (m) {
+      var target = String(m[1] || m[2] || '').toLowerCase();
+      if (target !== CODE) return;
+      text = m[3];
+    } else {
+      var t = title.trim().toLowerCase();
+      if (/^[a-z0-9]{6}$/.test(t) && t !== CODE) return;   // tiêu đề là mã khách khác
+    }
+    addMsg('in', text, hhmm(d.time), d.id);
+  }
+
+  (function listenInbox() {
+    var ies;
+    try { ies = new EventSource(CFG.server + '/' + CFG.inbox + '/sse?since=12h'); } catch (e) { return; }
+    ies.addEventListener('message', function (ev) {
+      var d;
+      try { d = JSON.parse(ev.data); } catch (e) { return; }
+      onInboxMessage(d);
+    });
+  })();
 
   var actx = null;
   function beep() {
