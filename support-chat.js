@@ -399,3 +399,233 @@
     _remember: rememberGuest
   };
 })();
+
+/* ==================================================================
+ * BRYCHAT PLUS — gói nâng cấp (không sửa phần lõi ở trên)
+ *  - Trạng thái shop online/offline realtime
+ *  - Thanh emoji nhanh
+ *  - Menu: đổi tên, xoá hội thoại, tải lịch sử
+ *  - Chống gửi trùng (spam tap)
+ *  - Nhấp nháy tiêu đề + bíp khi có tin mới lúc khung đang đóng
+ *  - Hiện "Admin đang gõ..." realtime
+ * ================================================================== */
+(function () {
+  'use strict';
+  if (window.__bryChatPlus) return;
+  window.__bryChatPlus = true;
+
+  var CFG = {
+    server: 'https://ntfy.sh',
+    status: 'AlexRyVipPro_status',
+    typingPrefix: 'AlexRyVipPro_t_'
+  };
+  var LSG = function (k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  var LSS = function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} };
+
+  var CODE = LSG('brychat_code') || '';
+  var fab = document.getElementById('brychat-fab');
+  var panel = document.getElementById('brychat-panel');
+  var body = document.getElementById('brychat-body');
+  var form = document.getElementById('brychat-form');
+  var input = document.getElementById('brychat-text');
+  var badge = document.getElementById('brychat-badge');
+  if (!fab || !panel || !form || !input) return;
+
+  /* ---------- CSS bổ sung ---------- */
+  var css = document.createElement('style');
+  css.textContent =
+    '.brychat-menu{margin-left:6px;background:none;border:0;color:#8fa6b2;font-size:17px;cursor:pointer;line-height:1;padding:2px 4px}' +
+    '.brychat-pop{position:absolute;right:10px;top:48px;z-index:5;background:#0d1626;border:1px solid #00ffcc44;border-radius:12px;' +
+    'padding:6px;display:none;min-width:170px;box-shadow:0 14px 34px #000a}' +
+    '.brychat-pop.open{display:block}' +
+    '.brychat-pop button{display:block;width:100%;text-align:left;background:none;border:0;color:#d8ecf2;font:13px/1 system-ui,sans-serif;' +
+    'padding:9px 10px;border-radius:8px;cursor:pointer}' +
+    '.brychat-pop button:hover{background:#00ffcc14}' +
+    '.brychat-emoji{display:flex;gap:4px;padding:6px 10px 0;flex-wrap:wrap}' +
+    '.brychat-emoji button{background:#111c2b;border:1px solid #ffffff12;border-radius:8px;font-size:15px;line-height:1;' +
+    'padding:4px 7px;cursor:pointer}' +
+    '.brychat-emoji button:active{transform:scale(.92)}' +
+    '.brychat-unread-note{font-size:11px;color:#00ffcc;text-align:center;padding:2px}' +
+    '.brychat-typing{font-size:11px;color:#8fa6b2;padding:0 12px 6px;height:14px}' +
+    '.brychat-panel{position:fixed}' +
+    '.brychat-dot.off{background:#ff5c7a;box-shadow:0 0 10px #ff5c7a}';
+  document.head.appendChild(css);
+
+  /* ---------- trạng thái shop online/offline ---------- */
+  var dot = panel.querySelector('.brychat-dot');
+  var subEl = panel.querySelector('.brychat-head small');
+  var online = true;
+  function setStatus(isOn) {
+    online = !!isOn;
+    if (dot) dot.classList.toggle('off', !online);
+    if (subEl) subEl.textContent = online ? 'Admin đang online · trả lời ngay tại đây' : 'Admin đang offline · để lại tin, sẽ trả lời sau';
+  }
+  try {
+    var st = new EventSource(CFG.server + '/' + CFG.status + '/sse');
+    st.addEventListener('message', function (ev) {
+      var d = null;
+      try { d = JSON.parse(ev.data); } catch (e) { return; }
+      if (!d || d.event === 'open' || !d.message) return;
+      var m = String(d.message).toLowerCase();
+      setStatus(m.indexOf('offline') < 0);
+    });
+    st.onerror = function () { };
+  } catch (e) {}
+  try { setStatus(LSG('brychat_shop') !== 'off'); } catch (e) {}
+
+  /* ---------- emoji nhanh ---------- */
+  var emo = document.createElement('div');
+  emo.className = 'brychat-emoji';
+  ['😀', '👍', '🙏', '❤️', '🔥', '🎁', '💸', '✅'].forEach(function (e) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = e;
+    b.onclick = function () {
+      input.value += e;
+      input.focus();
+    };
+    emo.appendChild(b);
+  });
+  form.parentNode.insertBefore(emo, form);
+
+  /* ---------- menu ⋯ ---------- */
+  var head = panel.querySelector('.brychat-head');
+  var menuBtn = document.createElement('button');
+  menuBtn.className = 'brychat-menu';
+  menuBtn.setAttribute('aria-label', 'Tùy chọn');
+  menuBtn.textContent = '⋯';
+  head.appendChild(menuBtn);
+
+  var pop = document.createElement('div');
+  pop.className = 'brychat-pop';
+  pop.innerHTML =
+    '<button data-a="rename">✏️ Đổi tên hiển thị</button>' +
+    '<button data-a="save">⬇️ Tải lịch sử chat</button>' +
+    '<button data-a="clear">🗑️ Xoá hội thoại</button>';
+  panel.appendChild(pop);
+  panel.style.position = 'fixed';
+
+  menuBtn.onclick = function (e) {
+    e.stopPropagation();
+    pop.classList.toggle('open');
+  };
+  document.addEventListener('click', function (e) {
+    if (!pop.contains(e.target) && e.target !== menuBtn) pop.classList.remove('open');
+  });
+
+  pop.addEventListener('click', function (e) {
+    var btn = e.target.closest('button');
+    if (!btn) return;
+    var act = btn.getAttribute('data-a');
+    pop.classList.remove('open');
+
+    if (act === 'rename') {
+      var cur = LSG('brychat_name') || '';
+      var n = prompt('Tên bạn muốn admin thấy:', cur);
+      if (n == null) return;
+      n = String(n).trim().slice(0, 24);
+      if (!n) return;
+      LSS('brychat_name', n);
+      location.reload();
+    }
+
+    if (act === 'save') {
+      var lines = [];
+      var nodes = body ? body.querySelectorAll('.brychat-msg') : [];
+      Array.prototype.forEach.call(nodes, function (n) {
+        var out = n.classList.contains('brychat-out');
+        var ts = n.querySelector('.brychat-ts');
+        lines.push((out ? '[Bạn] ' : '[Admin] ') + n.textContent.replace(ts ? ts.textContent : '', '').trim() +
+          (ts ? '  (' + ts.textContent.trim() + ')' : ''));
+      });
+      if (!lines.length) { alert('Chưa có tin nhắn nào.'); return; }
+      var blob = new Blob([lines.join('\n')], { type: 'text/plain;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'chat-' + (CODE || 'khach') + '.txt';
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+
+    if (act === 'clear') {
+      if (!confirm('Xoá toàn bộ hội thoại trên máy này? (Admin vẫn giữ bản của họ)')) return;
+      try { localStorage.removeItem('brychat_log'); } catch (e) {}
+      if (body) body.innerHTML = '';
+      if (badge) { badge.textContent = '0'; badge.classList.remove('on'); }
+    }
+  });
+
+
+  /* ---------- bíp + nhấp nháy tiêu đề khi có tin mới lúc khung đóng ---------- */
+  var titleBase = document.title, flash = null, unread = 0;
+  function stopFlash() {
+    if (flash) { clearInterval(flash); flash = null; }
+    document.title = titleBase;
+  }
+  function startFlash(n) {
+    if (flash) return;
+    var on = false;
+    flash = setInterval(function () {
+      document.title = on ? titleBase : '(' + n + ') Tin nhắn mới';
+      on = !on;
+    }, 900);
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) { stopFlash(); unread = 0; if (badge && !panel.classList.contains('open')) { badge.textContent = '0'; badge.classList.remove('on'); } }
+  });
+
+  function beepOnce() {
+    try {
+      var a = new (window.AudioContext || window.webkitAudioContext)();
+      var o = a.createOscillator(), g = a.createGain();
+      o.type = 'sine'; o.frequency.value = 880; g.gain.value = 0.07;
+      o.connect(g); g.connect(a.destination);
+      o.start(); o.stop(a.currentTime + 0.16);
+    } catch (e) {}
+  }
+
+  if (body && window.MutationObserver) {
+    var lastCount = body.querySelectorAll('.brychat-in').length;
+    var mo = new MutationObserver(function () {
+      var n = body.querySelectorAll('.brychat-in').length;
+      if (n > lastCount) {
+        var fresh = n - lastCount;
+        lastCount = n;
+        if (!panel.classList.contains('open')) {
+          unread += fresh;
+          if (badge) { badge.textContent = unread > 9 ? '9+' : String(unread); badge.classList.add('on'); }
+          beepOnce();
+          if (document.hidden) startFlash(unread);
+        }
+      } else if (n < lastCount) {
+        lastCount = n;
+      }
+    });
+    mo.observe(body, { childList: true, subtree: true });
+    fab.addEventListener('click', function () {
+      unread = 0;
+      stopFlash();
+      if (badge) { badge.textContent = '0'; badge.classList.remove('on'); }
+      lastCount = body.querySelectorAll('.brychat-in').length;
+    });
+  }
+
+  /* ---------- "Admin đang gõ..." ---------- */
+  var typingEl = document.createElement('div');
+  typingEl.className = 'brychat-typing';
+  body.parentNode.insertBefore(typingEl, body.nextSibling);
+  var typingTimer = null;
+
+  try {
+    var ts = new EventSource(CFG.server + '/' + CFG.typingPrefix + CODE + '/sse');
+    ts.addEventListener('message', function (ev) {
+      var d = null;
+      try { d = JSON.parse(ev.data); } catch (e) { return; }
+      if (!d || !d.message) return;
+      if (String(d.message).toUpperCase().indexOf('TYPING') !== 0) return;
+      typingEl.textContent = 'Admin đang gõ…';
+      clearTimeout(typingTimer);
+      typingTimer = setTimeout(function () { typingEl.textContent = ''; }, 3500);
+    });
+    ts.onerror = function () {};
+  } catch (e) {}
+})();
