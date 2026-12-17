@@ -46,7 +46,7 @@ const CONFIG = {
             icon: "🎮",
             title: "Delta-QT-By-Bô-Ry",
             description: "Hack Tất Cả Game Trên Mọi Nền Tảng Roblox",
-            url: "https://delta.filenetwork.vip/android.html"
+            url: "https://delta.filenetwork.vip/file/Delta-2.750.2046-03.apk"
         },
         {
             icon: "🥀",
