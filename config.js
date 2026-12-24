@@ -49,10 +49,10 @@ const CONFIG = {
             url: "https://delta.filenetwork.vip/file/Delta-2.750.2046-03.apk"
         },
         {
-            icon: "🥀",
-            title: "Bypass-Key-Delta(New)",
+            icon: "💻",
+            title: "Speedy Quark Vpn Mod Apk",
             description: "",
-            url: "https://deltakey-q4m8.web.zaka.live/"
+            url: "https://liteapks.com/download/speedy-quark-vpn-393163/1"
         },                                   
         {
             icon: "🥀",
